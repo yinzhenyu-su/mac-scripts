@@ -182,6 +182,8 @@ final class CrossOverMonitor {
         var bundleIdentifier: String?
         var pids: Set<pid_t> = []
         var helperPID: pid_t?
+        /// 已经发过退出请求：进程退出过程中窗口会消失，别再重复判定一遍。
+        var quitIssuedAt: Date?
     }
 
     private let logger = Logger(subsystem: "fun.bgm.neatquit", category: "CrossOver")
@@ -218,6 +220,43 @@ final class CrossOverMonitor {
 
     func updatePolicy(_ policy: RulePolicy) {
         self.policy = policy
+    }
+
+    /// ⌘W：CrossOver 的窗口没有 macOS 的关闭语义（Wine 会把 ⌘ 映射成 Ctrl，
+    /// 具体行为取决于那个 Windows 程序），所以直接把这个会话退掉。
+    /// 返回 true 表示事件已处理（吞掉），false 表示照常交给目标 App。
+    func handleCommandW(_ application: NSRunningApplication) -> Bool {
+        guard started, let session = session(for: application) else { return false }
+        let bundleID = application.bundleIdentifier
+            ?? CrossOver.launcherBundleIdentifier(launcherName: session.launcher, bottleName: session.bottle)
+        guard CloseDecision.action(
+            bundleID: bundleID,
+            applicationName: session.launcher,
+            isStandardWindow: true,
+            standardWindowCount: 1,
+            policy: policy
+        ) == .quit else {
+            logger.info("keyboard close ignored: source=crossover reason=rule launcher=\(session.launcher, privacy: .public)")
+            return false
+        }
+        let helperPID = CrossOver.isHostApplication(application) ? application.processIdentifier : nil
+        logger.info("quit requested: source=crossover reason=keyboard launcher=\(session.launcher, privacy: .public) bottle=\(session.bottle ?? "-", privacy: .public)")
+        if var current = sessions[session] {
+            current.quitIssuedAt = Date()
+            sessions[session] = current
+        }
+        terminate(session.launcher, session.bottle, helperPID)
+        return true
+    }
+
+    /// 前台 App（可能是宿主，也可能是 wine 进程）对应的会话。
+    private func session(for application: NSRunningApplication) -> CrossOverSession? {
+        if CrossOver.isHostApplication(application) {
+            guard let launcher = CrossOver.launcherName(for: application) else { return nil }
+            return CrossOverSession(launcher: launcher, bottle: CrossOver.bottleName(for: application))
+        }
+        guard let resolved = WineProcessTree.session(for: application.processIdentifier) else { return nil }
+        return CrossOverSession(launcher: resolved.launcherName, bottle: resolved.bottleName)
     }
 
     /// 没装 CrossOver 就什么都不做：不装观察者、不起定时器。
@@ -351,6 +390,7 @@ final class CrossOverMonitor {
             nextSessions[session] = state
 
             guard closed else { continue }
+            if let issuedAt = state.quitIssuedAt, Date().timeIntervalSince(issuedAt) < 5 { continue }
             // 启动期（登录窗口换成主窗口、DLL 初始化）会短暂没有窗口，别在这段时间动手。
             if Date().timeIntervalSince(state.firstSeen) < Self.startupGrace {
                 logger.info("close ignored: source=crossover reason=startingUp launcher=\(session.launcher, privacy: .public)")
@@ -431,6 +471,10 @@ final class CrossOverMonitor {
         }
 
         logger.info("quit requested: source=crossover reason=windowClosed launcher=\(session.launcher, privacy: .public) bottle=\(session.bottle ?? "-", privacy: .public)")
+        if var current = sessions[session] {
+            current.quitIssuedAt = Date()
+            sessions[session] = current
+        }
         terminate(session.launcher, session.bottle, state.helperPID)
     }
 

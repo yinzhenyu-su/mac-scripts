@@ -154,6 +154,7 @@ open "/Applications/智能退出.app"
 - 规则照常生效：黑白名单匹配的就是宿主 App（例如 Steam 的 Bundle ID / 名称），在「应用规则」里「添加 App」选中 `~/Applications/CrossOver/Steam/Steam.app` 即可；被列为例外的 CrossOver App 不会被自动退出。窗口里的 Windows 程序（`steam.exe`、`steamwebhelper.exe`）没有独立的 macOS 身份，只能随宿主一起被管理。
 - 退出粒度是「这个 App」：只结束环境里 `CX_LAUNCHER_BUNDLE_NAME` 与 `CX_BOTTLE` 都相同的 wine 进程，不碰同一 bottle 里的其他程序，也不会误伤另一个 bottle 里的同名启动器。它们全部被 launchd 收养（ppid 都是 1），没有父子关系可用，所以按 CrossOver 自己写进环境的这两个标记分组。
 - 被最小化到 Dock 的窗口（`AXMinimized`）和 `⌘H` 隐藏的 App 都不算关窗。
+- `⌘W` 同样适用：CrossOver 的窗口没有 macOS 的关闭语义（Wine 把 `⌘` 映射成 `Ctrl`，行为取决于那个 Windows 程序），所以在 CrossOver App 里按 `⌘W` 会直接退出该 App；例外名单里的 App 照常不处理。
 - wine 进程没有正常退出通道（`terminate()` 对宿主无效、`wineserver -k` 按 bottle 生效），实际是 SIGTERM 后超时 SIGKILL。
 
 ## 规则测试

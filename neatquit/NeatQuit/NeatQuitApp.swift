@@ -89,6 +89,9 @@ final class NeatQuitAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         monitor.updatePolicy(store.policy)
         crossOver.updatePolicy(store.policy)
         monitor.setKeyboardEnabled(license.isEntitled && keyboardEnabled)
+        monitor.crossOverShortcut = { [weak self] application in
+            self?.crossOver.handleCommandW(application) ?? false
+        }
         store.onChange = { [weak self] policy in
             guard let self else { return }
             self.monitor.updatePolicy(policy)

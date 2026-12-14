@@ -14,6 +14,9 @@ final class CloseMonitor {
     private var pendingFullScreenClose: Target?
     private var fullScreenRequestID = 0
     private var policy = RulePolicy.default
+    /// CrossOver 的窗口没有 macOS 的关闭语义，⌘W 交给 CrossOverMonitor 处理（退整个会话）。
+    /// 返回 true 表示已处理，事件不再下传。
+    var crossOverShortcut: ((NSRunningApplication) -> Bool)?
 
     var isRunning: Bool { eventTap != nil }
     var isKeyboardRunning: Bool { keyboardEventTap != nil }
@@ -113,6 +116,12 @@ final class CloseMonitor {
               let application = NSWorkspace.shared.frontmostApplication,
               application != NSRunningApplication.current else {
             return Unmanaged.passUnretained(event)
+        }
+
+        // CrossOver 的窗口在 AX 里没有标准窗口语义，先让它按「退整个 App」处理。
+        if let crossOverShortcut, crossOverShortcut(application) {
+            logger.info("keyboard close handled by crossover: pid=\(application.processIdentifier, privacy: .public)")
+            return nil
         }
 
         let appElement = AXUIElementCreateApplication(application.processIdentifier)
