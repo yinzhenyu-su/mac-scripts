@@ -12,6 +12,9 @@ final class CloseMonitor {
     private var keyboardRequestID = 0
     private var pendingClose: Target?
     private var pendingFullScreenClose: Target?
+    /// 没命中 AX 关闭按钮、但点击后窗口真的消失时的兜底判定（自定义标题栏的 App）。
+    private var pendingWindowClick: WindowClick?
+    private var windowClickRequestID = 0
     private var fullScreenRequestID = 0
     private var policy = RulePolicy.default
     /// CrossOver 的窗口没有 macOS 的关闭语义，⌘W 交给 CrossOverMonitor 处理（退整个会话）。
@@ -317,11 +320,15 @@ final class CloseMonitor {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             pendingClose = nil
             pendingFullScreenClose = nil
+            pendingWindowClick = nil
             if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
             return Unmanaged.passUnretained(event)
         }
         if type == .leftMouseDragged, pendingFullScreenClose != nil {
             pendingFullScreenClose = nil
+        }
+        if type == .leftMouseDragged, pendingWindowClick != nil {
+            pendingWindowClick = nil
         }
         if type == .leftMouseDragged, pendingClose != nil {
             return nil
@@ -351,8 +358,19 @@ final class CloseMonitor {
             }
             return nil
         }
-        guard type == .leftMouseDown,
-              let target = targetForCloseButton(at: event.location) else {
+        if type == .leftMouseUp, let pending = pendingWindowClick {
+            pendingWindowClick = nil
+            windowClickRequestID &+= 1
+            scheduleWindowClickCheck(for: pending, requestID: windowClickRequestID, attempt: 0)
+            return Unmanaged.passUnretained(event)
+        }
+        guard type == .leftMouseDown else {
+            return Unmanaged.passUnretained(event)
+        }
+        guard let target = targetForCloseButton(at: event.location) else {
+            // 自定义标题栏的 App（例如网易云音乐）：命中测试拿不到 AXCloseButton，
+            // 这里不吞事件，改为「点击后窗口是否消失」来判定。
+            pendingWindowClick = windowClick(at: event.location)
             return Unmanaged.passUnretained(event)
         }
         if target.isFullScreen {
@@ -388,6 +406,11 @@ final class CloseMonitor {
                 AXUIElementPerformAction(target.closeButton, kAXPressAction as CFString)
             }
         }
+    }
+
+    private struct WindowClick {
+        let application: NSRunningApplication
+        let standardWindowCount: Int
     }
 
     private struct Target {
@@ -442,6 +465,98 @@ final class CloseMonitor {
             windowID: isFullScreen ? screenSizedWindowID(for: pid) : nil,
             standardWindowCount: count
         )
+    }
+
+    /// 点击落在哪个普通窗口上。用于「没有 AX 关闭按钮、按钮是自绘」的 App（例如网易云音乐）。
+    private func windowClick(at point: CGPoint) -> WindowClick? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.15)
+        var hitValue: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hitValue) == .success,
+              let hit = hitValue else { return nil }
+        AXUIElementSetMessagingTimeout(hit, 0.15)
+
+        var current = hit
+        var window: AXUIElement?
+        for _ in 0..<10 {
+            if stringAttribute(kAXRoleAttribute, from: current) == kAXWindowRole {
+                window = current
+                break
+            }
+            guard let parent: AXUIElement = attribute(kAXParentAttribute, from: current) else { break }
+            current = parent
+        }
+        guard let window else { return nil }
+
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(window, &pid) == .success,
+              let application = NSRunningApplication(processIdentifier: pid),
+              application != NSRunningApplication.current else { return nil }
+
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.15)
+        let allWindows: [AXUIElement]? = attribute(kAXWindowsAttribute, from: appElement)
+        let standardWindowCount = allWindows?.filter {
+            stringAttribute(kAXSubroleAttribute, from: $0) == kAXStandardWindowSubrole as String
+        }.count ?? 1
+        guard CloseDecision.action(
+            bundleID: application.bundleIdentifier,
+            applicationName: application.localizedName,
+            isStandardWindow: stringAttribute(kAXSubroleAttribute, from: window) == kAXStandardWindowSubrole as String,
+            standardWindowCount: standardWindowCount,
+            policy: policy
+        ) == .quit else { return nil }
+
+        return WindowClick(application: application, standardWindowCount: standardWindowCount)
+    }
+
+    /// 点击后复查：窗口真的都没了才退出。自绘按钮的 App 点击本身由 App 处理，我们只做确认。
+    private func scheduleWindowClickCheck(for pending: WindowClick, requestID: Int, attempt: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.35 : 0.25)) { [weak self] in
+            guard let self, self.eventTap != nil, self.windowClickRequestID == requestID else { return }
+            let application = pending.application
+            guard !application.isTerminated,
+                  NSRunningApplication(processIdentifier: application.processIdentifier) == application else { return }
+            guard CloseDecision.action(
+                bundleID: application.bundleIdentifier,
+                applicationName: application.localizedName,
+                isStandardWindow: true,
+                standardWindowCount: pending.standardWindowCount,
+                policy: self.policy
+            ) == .quit else { return }
+
+            let appElement = AXUIElementCreateApplication(application.processIdentifier)
+            AXUIElementSetMessagingTimeout(appElement, 0.15)
+            let windows: [AXUIElement]? = self.attribute(kAXWindowsAttribute, from: appElement)
+            let visibleCount = self.visibleWindowCount(for: application.processIdentifier)
+            // 自绘按钮的 App 关窗后常常只是把窗口藏起来（AX 里还在），所以按「可见窗口」判定；
+            // 最小化的窗口仍然算「还在」。
+            let minimized = self.hasMinimizedWindow(pid: application.processIdentifier)
+            let empty = (visibleCount ?? 1) == 0 && !minimized
+            self.logger.info("window click check: pid=\(application.processIdentifier, privacy: .public) attempt=\(attempt, privacy: .public) ax=\(windows?.count ?? -1, privacy: .public) onscreen=\(visibleCount ?? -1, privacy: .public) minimized=\(minimized, privacy: .public) empty=\(empty, privacy: .public)")
+
+            if empty {
+                guard !application.isHidden else { return }
+                let requested = AppTerminator.quit(application)
+                self.logger.info("quit requested: source=windowClick pid=\(application.processIdentifier, privacy: .public) accepted=\(requested, privacy: .public)")
+                return
+            }
+            // 关窗是点击后的即时动作；复查两三次还看得到窗口就说明点的不是关闭。
+            if attempt < 2 {
+                self.scheduleWindowClickCheck(for: pending, requestID: requestID, attempt: attempt + 1)
+            }
+        }
+    }
+
+    private func hasMinimizedWindow(pid: pid_t) -> Bool {
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.15)
+        guard let windows: [AXUIElement] = attribute(kAXWindowsAttribute, from: appElement) else { return false }
+        return windows.contains { window in
+            AXUIElementSetMessagingTimeout(window, 0.15)
+            let minimized: Bool? = attribute(kAXMinimizedAttribute, from: window)
+            return minimized == true
+        }
     }
 
     private func attribute<T>(_ name: String, from element: AXUIElement) -> T? {
