@@ -17,9 +17,10 @@ struct AppRule: Codable, Hashable, Identifiable {
         case .applicationName:
             return value
         case .bundleID:
-            // 已安装时优先用系统解析出的 App 名；未安装时用内置映射，避免显示裸 bundle ID。
+            // 已安装时优先用系统语言下的 App 名；未安装时用内置映射，避免显示裸 bundle ID。
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: value) {
-                return url.deletingPathExtension().lastPathComponent
+                return Self.installedDisplayName(forApplicationAt: url)
+                    ?? url.deletingPathExtension().lastPathComponent
             }
             if let key = Self.builtinDisplayNameKey(for: value) {
                 return NSLocalizedString(key, comment: "")
@@ -29,6 +30,39 @@ struct AppRule: Codable, Hashable, Identifiable {
     }
     var detail: String {
         match == .bundleID ? value : NSLocalizedString("rule.detail.applicationName", comment: "")
+    }
+
+    /// 已安装 App 在 `preferences`（默认当前系统语言顺序）下的显示名。
+    ///
+    /// .app 的文件名常常是英文（例如 `/Applications/NeteaseMusic.app`），中文名只写在
+    /// `<语言>.lproj/InfoPlist.strings` 的 `CFBundleDisplayName` 里；直接取文件名会让中文系统
+    /// 显示成 NeteaseMusic。这里按语言优先级挑出最合适的本地化再读名字，读不到才退回
+    /// Info.plist（部分 App 直接写在主 Info.plist）与文件名。
+    static func installedDisplayName(forApplicationAt url: URL,
+                                     preferences: [String] = Locale.preferredLanguages) -> String? {
+        guard let bundle = Bundle(url: url) else { return nil }
+        let localizations = Bundle.preferredLocalizations(
+            from: bundle.localizations,
+            forPreferences: preferences
+        )
+        for localization in localizations {
+            guard let stringsURL = bundle.url(
+                forResource: "InfoPlist",
+                withExtension: "strings",
+                subdirectory: nil,
+                localization: localization
+            ), let table = NSDictionary(contentsOf: stringsURL) as? [String: String] else { continue }
+            if let name = nonEmpty(table["CFBundleDisplayName"]) ?? nonEmpty(table["CFBundleName"]) {
+                return name
+            }
+        }
+        return nonEmpty(bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? nonEmpty(bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+    }
+
+    private static func nonEmpty(_ string: String?) -> String? {
+        guard let trimmed = string?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
     }
 
     /// 内置默认名单里的 bundleID → 本地化显示名 key。

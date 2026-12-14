@@ -137,6 +137,13 @@ open "/Applications/智能退出.app"
 - 「应用规则」窗口提供「重置为默认规则」：排除模式恢复内置默认名单（58 条），仅包含（黑名单）模式清空为空列表；操作前会二次确认。这是用户主动应用内置默认名单的入口（另有全新安装播种与旧版默认列表的一次性升级）。
 - 存储内容无法解码时（例如被外部工具写坏），原始数据会先备份到 `applicationRules.unreadable` / `applicationQuitRules.unreadable` 并记录系统日志，然后才回退默认列表；备份不会被自动删除。
 
+## 应用名称显示
+
+「应用规则」列表里的名字跟随系统语言，不直接用 `.app` 的文件名：
+
+- 已安装的 App 读它自己的 `<语言>.lproj/InfoPlist.strings`，按「`CFBundleDisplayName` → `CFBundleName` → 主 `Info.plist` → 文件名」回退。所以中文系统上 `/Applications/NeteaseMusic.app` 显示为「网易云音乐」，而不是英文的 `NeteaseMusic`；系统语言切换成英文时再显示回 `NetEaseMusic`。
+- 未安装的内置名单 App 用内置的中英文映射名，用户自建的规则仍显示原始 Bundle ID（按应用名匹配的旧规则保持原值）。
+
 ## 规则测试
 
 在仓库根目录运行：

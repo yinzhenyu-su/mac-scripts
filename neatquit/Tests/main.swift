@@ -103,6 +103,62 @@ MainActor.assumeIsolated {
 print("Builtin display name cases passed")
 
 MainActor.assumeIsolated {
+    // 已安装 App 的显示名要跟随系统语言：中文系统下不能把 /Applications/NeteaseMusic.app
+    // 显示成 NeteaseMusic。用临时目录里的假 App 覆盖「本地化 InfoPlist.strings → 主 Info.plist
+    // → 无名字」三级回退，测试不依赖本机装了哪些 App，也不依赖测试进程的语言环境。
+    let root = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("neatquit-display-name-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func makeApp(_ name: String, displayName: String?, localizedNames: [String: String]) -> URL {
+        let app = root.appendingPathComponent("\(name).app", isDirectory: true)
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        let resources = contents.appendingPathComponent("Resources", isDirectory: true)
+        try! FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        var info: [String: Any] = [
+            "CFBundleIdentifier": "dev.local.neatquit.\(name.lowercased())",
+            "CFBundleName": name,
+            "CFBundlePackageType": "APPL",
+            "CFBundleExecutable": name,
+            "CFBundleDevelopmentRegion": "en",
+        ]
+        if let displayName { info["CFBundleDisplayName"] = displayName }
+        let data = try! PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        try! data.write(to: contents.appendingPathComponent("Info.plist"))
+        for (localization, value) in localizedNames {
+            let lproj = resources.appendingPathComponent("\(localization).lproj", isDirectory: true)
+            try! FileManager.default.createDirectory(at: lproj, withIntermediateDirectories: true)
+            try! "\"CFBundleDisplayName\" = \"\(value)\";\n".write(
+                to: lproj.appendingPathComponent("InfoPlist.strings"),
+                atomically: true,
+                encoding: .utf8
+            )
+        }
+        return app
+    }
+
+    let localizedApp = makeApp("FakeMusic", displayName: nil, localizedNames: ["zh-Hans": "假想音乐", "en": "FakeMusic"])
+    precondition(
+        AppRule.installedDisplayName(forApplicationAt: localizedApp, preferences: ["zh-Hans-CN"]) == "假想音乐",
+        "installed app uses the localized display name for a Chinese preference"
+    )
+    precondition(
+        AppRule.installedDisplayName(forApplicationAt: localizedApp, preferences: ["en-US"]) == "FakeMusic",
+        "installed app follows the preferred language"
+    )
+    let plainApp = makeApp("PlainApp", displayName: "Plain Display", localizedNames: [:])
+    precondition(
+        AppRule.installedDisplayName(forApplicationAt: plainApp, preferences: ["zh-Hans-CN"]) == "Plain Display",
+        "falls back to the main Info.plist display name"
+    )
+    precondition(
+        AppRule.installedDisplayName(forApplicationAt: root, preferences: ["zh-Hans-CN"]) == nil,
+        "non-bundle path has no display name"
+    )
+}
+print("Installed display name cases passed")
+
+MainActor.assumeIsolated {
     let name = "fun.bgm.neatquit.onboarding-tests.\(UUID().uuidString)"
     let prefs = UserDefaults(suiteName: name)!
     // 旧域同样隔离：init 的默认参数会读真实旧域，不注入空 suite 会让用例结果依赖本机数据。
