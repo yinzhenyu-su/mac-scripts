@@ -362,6 +362,28 @@ final class RuleStore: ObservableObject {
         insert(AppRule(match: .bundleID, value: bundleID))
     }
 
+    /// 没有 Bundle ID 的进程（CrossOver 里的 wine 进程、部分脚本 App）只能按名称记录。
+    func addApplication(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        insert(AppRule(match: .applicationName, value: trimmed))
+    }
+
+    /// 把「当前 App」从当前模式生效的列表里移除：bundleID 和名称两条规则都清掉。
+    func removeApplication(bundleID: String?, applicationName: String?) {
+        guard bundleID != nil || applicationName != nil else { return }
+        for rule in activeRules {
+            switch rule.match {
+            case .bundleID where rule.value == bundleID:
+                remove(rule)
+            case .applicationName where rule.value == applicationName:
+                remove(rule)
+            default:
+                continue
+            }
+        }
+    }
+
     func remove(_ rule: AppRule) {
         switch mode {
         case .allExceptListed:

@@ -97,6 +97,10 @@
 "menu.addCurrent.pro" = "将「%@」加入例外（Pro）";
 "menu.addCurrent.only" = "将「%@」设为自动退出";
 "menu.addCurrent.only.pro" = "将「%@」设为自动退出（Pro）";
+"menu.removeCurrent" = "将「%@」移出例外";
+"menu.removeCurrent.pro" = "将「%@」移出例外（Pro）";
+"menu.removeCurrent.only" = "取消「%@」的自动退出";
+"menu.removeCurrent.only.pro" = "取消「%@」的自动退出（Pro）";
 
 "menu.edit" = "编辑";
 "menu.undo" = "撤销";

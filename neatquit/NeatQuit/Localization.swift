@@ -322,6 +322,17 @@ enum L10n {
     }
 
 
+    static func removeCurrentAppTitle(_ name: String, mode: RuleMode, pro: Bool) -> String {
+        let key: String
+        switch (mode, pro) {
+        case (.allExceptListed, true): key = "menu.removeCurrent"
+        case (.allExceptListed, false): key = "menu.removeCurrent.pro"
+        case (.onlyListed, true): key = "menu.removeCurrent.only"
+        case (.onlyListed, false): key = "menu.removeCurrent.only.pro"
+        }
+        return String(format: text(key), name)
+    }
+
     static func status(for accessibilityGranted: Bool, enabled: Bool, monitorRunning: Bool) -> String {
         if !accessibilityGranted { return accessibilityRequired }
         if !enabled { return paused }

@@ -622,6 +622,39 @@ MainActor.assumeIsolated {
 print("Reset to default rules cases passed")
 
 MainActor.assumeIsolated {
+    let name = "fun.bgm.neatquit.remove-app-tests.\(UUID().uuidString)"
+    let prefs = UserDefaults(suiteName: name)!
+    defer { prefs.removePersistentDomain(forName: name) }
+
+    let store = RuleStore(defaults: prefs, legacyDomainDefaults: nil)
+
+    // 排除模式：加入后再移出
+    store.addApplication(bundleID: "com.example.crossover.steam")
+    precondition(store.activeRules.contains(AppRule(match: .bundleID, value: "com.example.crossover.steam")),
+                 "先加入例外")
+    store.removeApplication(bundleID: "com.example.crossover.steam", applicationName: "Steam")
+    precondition(!store.activeRules.contains(AppRule(match: .bundleID, value: "com.example.crossover.steam")),
+                 "按 bundleID 移出例外")
+
+    // 旧版按名称匹配的规则也要能移出
+    precondition(store.activeRules.contains(AppRule(match: .applicationName, value: "OrbStack")),
+                 "内置名单里有按名称的规则")
+    store.removeApplication(bundleID: nil, applicationName: "OrbStack")
+    precondition(!store.activeRules.contains(AppRule(match: .applicationName, value: "OrbStack")),
+                 "按名称移出例外")
+
+    // 仅包含模式：移出就是取消自动退出
+    store.setMode(.onlyListed)
+    store.addApplication(bundleID: "com.example.crossover.steam")
+    precondition(store.activeRules.contains(AppRule(match: .bundleID, value: "com.example.crossover.steam")),
+                 "仅包含模式先加入")
+    store.removeApplication(bundleID: "com.example.crossover.steam", applicationName: "Steam")
+    precondition(!store.activeRules.contains(AppRule(match: .bundleID, value: "com.example.crossover.steam")),
+                 "仅包含模式移出")
+}
+print("Remove current app cases passed")
+
+MainActor.assumeIsolated {
     let name = "fun.bgm.neatquit.unreadable-tests.\(UUID().uuidString)"
     let current = UserDefaults(suiteName: name)!
     defer { current.removePersistentDomain(forName: name) }

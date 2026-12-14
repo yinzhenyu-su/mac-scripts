@@ -97,6 +97,10 @@
 "menu.addCurrent.pro" = "Add \"%@\" to Exceptions (Pro)";
 "menu.addCurrent.only" = "Set \"%@\" to Auto Quit";
 "menu.addCurrent.only.pro" = "Set \"%@\" to Auto Quit (Pro)";
+"menu.removeCurrent" = "Remove \"%@\" from Exceptions";
+"menu.removeCurrent.pro" = "Remove \"%@\" from Exceptions (Pro)";
+"menu.removeCurrent.only" = "Stop Auto-Quitting \"%@\"";
+"menu.removeCurrent.only.pro" = "Stop Auto-Quitting \"%@\" (Pro)";
 
 "menu.edit" = "Edit";
 "menu.undo" = "Undo";

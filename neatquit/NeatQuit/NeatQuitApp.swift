@@ -380,16 +380,20 @@ final class NeatQuitAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         let bundleID = lastActiveApplication?.bundleIdentifier
         let applicationName = lastActiveApplication?.localizedName
         let activeRules = store.activeRules
-        let isExceptedByID = bundleID.map { activeRules.contains(AppRule(match: .bundleID, value: $0)) } ?? false
-        let isExceptedByName = applicationName.map { activeRules.contains(AppRule(match: .applicationName, value: $0)) } ?? false
-        if !isExceptedByID && !isExceptedByName {
-            let addCurrent = NSMenuItem(
-                title: L10n.addCurrentAppTitle(applicationName ?? L10n.currentApp, mode: store.mode, pro: license.isEntitled),
-                action: #selector(addCurrentApplication),
-                keyEquivalent: "")
-            addCurrent.target = self
-            addCurrent.isEnabled = bundleID != nil
-            menu.addItem(addCurrent)
+        let isListedByID = bundleID.map { activeRules.contains(AppRule(match: .bundleID, value: $0)) } ?? false
+        let isListedByName = applicationName.map { activeRules.contains(AppRule(match: .applicationName, value: $0)) } ?? false
+        if bundleID != nil || applicationName != nil {
+            let isListed = isListedByID || isListedByName
+            let current = NSMenuItem(
+                title: isListed
+                    ? L10n.removeCurrentAppTitle(applicationName ?? L10n.currentApp, mode: store.mode, pro: license.isEntitled)
+                    : L10n.addCurrentAppTitle(applicationName ?? L10n.currentApp, mode: store.mode, pro: license.isEntitled),
+                action: isListed ? #selector(removeCurrentApplication) : #selector(addCurrentApplication),
+                keyEquivalent: ""
+            )
+            current.target = self
+            current.isEnabled = bundleID != nil || applicationName != nil
+            menu.addItem(current)
         }
 
         let settings = NSMenuItem(title: L10n.rulesTitle(pro: license.isEntitled), action: #selector(openExceptionsWindow), keyEquivalent: "")
@@ -1188,10 +1192,21 @@ final class NeatQuitAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         window.setFrameOrigin(NSPoint(x: topLeft.x, y: topLeft.y - window.frame.height))
     }
 
+    @objc private func removeCurrentApplication() {
+        guard license.isEntitled else { openLicenseWindow(); return }
+        guard let application = lastActiveApplication else { return }
+        store.removeApplication(bundleID: application.bundleIdentifier, applicationName: application.localizedName)
+    }
+
     @objc private func addCurrentApplication() {
         guard license.isEntitled else { openLicenseWindow(); return }
-        guard let bundleID = lastActiveApplication?.bundleIdentifier else { return }
-        store.addApplication(bundleID: bundleID)
+        guard let application = lastActiveApplication else { return }
+        if let bundleID = application.bundleIdentifier {
+            store.addApplication(bundleID: bundleID)
+        } else if let name = application.localizedName {
+            // CrossOver 里的 wine 进程没有 Bundle ID，只能按名称记录。
+            store.addApplication(name: name)
+        }
     }
 
     @objc private func toggleLoginItem() {
