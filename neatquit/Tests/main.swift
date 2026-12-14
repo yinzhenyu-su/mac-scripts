@@ -593,10 +593,10 @@ MainActor.assumeIsolated {
     precondition(metadataSnapshot() == metadataBefore, "reset does not touch migration or license state")
 
     // 已等于默认时再次重置：幂等，不产生额外存储变化
-    let storedAfterReset = current.data(forKey: "applicationRules")
     store.resetActiveRulesToDefault()
     precondition(store.exceptionRules == RuleStore.defaultRules)
-    precondition(current.data(forKey: "applicationRules") == storedAfterReset, "second reset writes the same list")
+    // 比较内容而不是原始字节：Set 的 JSON 编码顺序每次运行都可能不同。
+    precondition(storedRules(forKey: "applicationRules") == RuleStore.defaultRules, "second reset writes the same list")
     precondition(metadataSnapshot() == metadataBefore, "second reset keeps metadata")
 
     // 仅包含模式：清空 quitRules，排除列表与元数据都不动
@@ -1114,6 +1114,24 @@ _ = flappingTracker.observe(windowCount: 1)
 precondition(!flappingTracker.observe(windowCount: 0), "窗口重新出现后重新计数")
 precondition(!flappingTracker.observe(windowCount: 0), "抖动后仍需凑满三次")
 precondition(flappingTracker.observe(windowCount: 0), "再次关闭时仍能判定")
+
+precondition(WineProcessTree.bottleName(inEnvironment: ["CX_BOTTLE=Steam"]) == "Steam",
+             "从 CX_BOTTLE 取 bottle 名")
+precondition(WineProcessTree.bottleName(
+    inEnvironment: ["WINEPREFIX=/Users/x/Library/Application Support/CrossOver/Bottles/SIC-1"]
+) == "SIC-1", "只有 WINEPREFIX 时从路径末段取 bottle 名")
+precondition(WineProcessTree.bottleName(inEnvironment: []) == nil, "没有 bottle 信息时不猜")
+
+let steamBottleEnv = ["CX_LAUNCHER_BUNDLE_NAME=Steam", "CX_BOTTLE=Steam"]
+let anotherBottleEnv = ["CX_LAUNCHER_BUNDLE_NAME=Steam", "CX_BOTTLE=Another Bottle"]
+precondition(WineProcessTree.matches(environment: steamBottleEnv, launcherName: "Steam", bottleName: "Steam"),
+             "同名启动器 + 同 bottle 命中")
+precondition(!WineProcessTree.matches(environment: anotherBottleEnv, launcherName: "Steam", bottleName: "Steam"),
+             "同名启动器 + 不同 bottle 不命中")
+precondition(WineProcessTree.matches(environment: steamBottleEnv, launcherName: "Steam", bottleName: nil),
+             "不知道 bottle 时只按启动器名匹配")
+precondition(!WineProcessTree.matches(environment: steamBottleEnv, launcherName: "Super Auto Pets", bottleName: "Steam"),
+             "不同启动器不命中")
 
 precondition(CrossOver.isHelperBundleIdentifier("com.codeweavers.CrossOverHelper.4DB4.D7B4"),
              "CrossOver 宿主 Bundle ID 前缀")

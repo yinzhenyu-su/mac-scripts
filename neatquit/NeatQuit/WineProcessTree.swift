@@ -8,11 +8,15 @@ import Foundation
 /// 里的其他程序。进程树也不能用：CrossOver 的 wine 进程全部被 launchd 收养（ppid 都是 1），
 /// 和宿主 App 没有父子关系。
 ///
-/// 可靠的分组方式是 CrossOver 自己写进环境变量的 `CX_LAUNCHER_BUNDLE_NAME=<启动器名>`：
-/// 同一个 CrossOver App 的 steam.exe / steamwebhelper.exe 都带同一个值。关窗退出因此按它终止。
+/// 可靠的分组方式是 CrossOver 自己写进环境变量的 `CX_LAUNCHER_BUNDLE_NAME=<启动器名>` 和
+/// `CX_BOTTLE=<bottle 名>`：同一个 CrossOver App 的 steam.exe / steamwebhelper.exe 都带同样的值，
+/// 而不同 bottle 里的同名启动器（比如两个 Steam）靠 bottle 名区分。关窗退出因此按这两项终止。
 enum WineProcessTree {
     /// 启动器名在环境变量里的键。
     static let launcherNameKey = "CX_LAUNCHER_BUNDLE_NAME="
+    /// bottle 名：CrossOver 直接给了 `CX_BOTTLE`，老一点的版本只能从 `WINEPREFIX` 路径末段取。
+    static let bottleNameKey = "CX_BOTTLE="
+    static let winePrefixKey = "WINEPREFIX="
 
     /// `KERN_PROCARGS2` 的结果解析：argc、可执行路径、argv、环境变量，都以 NUL 分隔。
     static func parse(_ buffer: [UInt8]) -> (args: [String], env: [String]) {
@@ -51,6 +55,32 @@ enum WineProcessTree {
         return value.isEmpty ? nil : value
     }
 
+    static func bottleName(inEnvironment env: [String]) -> String? {
+        if let entry = env.first(where: { $0.hasPrefix(bottleNameKey) }) {
+            let value = String(entry.dropFirst(bottleNameKey.count))
+            if !value.isEmpty { return value }
+        }
+        guard let entry = env.first(where: { $0.hasPrefix(winePrefixKey) }) else { return nil }
+        let prefix = String(entry.dropFirst(winePrefixKey.count))
+        let name = (prefix as NSString).lastPathComponent
+        return name.isEmpty ? nil : name
+    }
+
+    /// 这条环境变量是否属于「这个 bottle 里的这个 App」。
+    /// 两个 bottle 里可能有同名启动器（都叫 Steam），所以必须连 bottle 一起比。
+    static func matches(environment: [String], launcherName expectedLauncher: String, bottleName expectedBottle: String?) -> Bool {
+        guard Self.launcherName(inEnvironment: environment) == expectedLauncher else { return false }
+        guard let expectedBottle else { return true }
+        return Self.bottleName(inEnvironment: environment) == expectedBottle
+    }
+
+    /// 进程所属的 CrossOver 会话；不是 CrossOver 启动的进程返回 nil。
+    static func session(for pid: pid_t) -> (launcherName: String, bottleName: String?)? {
+        let env = processArguments(pid).env
+        guard let launcher = launcherName(inEnvironment: env) else { return nil }
+        return (launcher, bottleName(inEnvironment: env))
+    }
+
     static func processArguments(_ pid: pid_t) -> (args: [String], env: [String]) {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
@@ -62,7 +92,7 @@ enum WineProcessTree {
     }
 
     /// 当前属于同一个 CrossOver App 的全部 wine 进程。
-    static func processes(launcherName: String) -> [pid_t] {
+    static func processes(launcherName: String, bottleName: String?) -> [pid_t] {
         let capacity = 4096
         var pids = [pid_t](repeating: 0, count: capacity)
         let byteCount = proc_listpids(
@@ -78,7 +108,7 @@ enum WineProcessTree {
             let pid = pids[index]
             guard pid > 0, pid != selfPID else { continue }
             let env = processArguments(pid).env
-            if Self.launcherName(inEnvironment: env) == launcherName {
+            if Self.matches(environment: env, launcherName: launcherName, bottleName: bottleName) {
                 matches.append(pid)
             }
         }
@@ -92,8 +122,8 @@ enum WineProcessTree {
     /// 结束这个 CrossOver App：先 SIGTERM 它的全部 wine 进程，超时再 SIGKILL；宿主 App 只是
     /// 窗口外壳，wine 进程退出后通常会自己走，没走就一起收掉。返回是否已经清干净。
     @discardableResult
-    static func terminate(launcherName: String, helperPID: pid_t? = nil, grace: TimeInterval = 1.5) -> Bool {
-        var targets = processes(launcherName: launcherName)
+    static func terminate(launcherName: String, bottleName: String?, helperPID: pid_t? = nil, grace: TimeInterval = 1.5) -> Bool {
+        var targets = processes(launcherName: launcherName, bottleName: bottleName)
         if let helperPID, isAlive(helperPID) {
             targets.append(helperPID)
         }
