@@ -144,6 +144,18 @@ open "/Applications/智能退出.app"
 - 已安装的 App 读它自己的 `<语言>.lproj/InfoPlist.strings`，按「`CFBundleDisplayName` → `CFBundleName` → 主 `Info.plist` → 文件名」回退。所以中文系统上 `/Applications/NeteaseMusic.app` 显示为「网易云音乐」，而不是英文的 `NeteaseMusic`；系统语言切换成英文时再显示回 `NetEaseMusic`。
 - 未安装的内置名单 App 用内置的中英文映射名，用户自建的规则仍显示原始 Bundle ID（按应用名匹配的旧规则保持原值）。
 
+## CrossOver（Wine）应用
+
+装了 CrossOver 的话，CrossOver 里的 Windows 程序也会纳入「关窗即退出」；没装时这段逻辑不会启动（不装通知观察者、不开定时器）。
+
+- 可见窗口归 CrossOver 生成的原生宿主 App：`~/Applications/CrossOver/<bottle>/<程序>.app`，Bundle ID 形如 `com.codeweavers.CrossOverHelper.<bottle 指纹>.<程序指纹>`。wine 进程自己只有 500×500 的隐藏消息窗口，所以窗口统计按宿主进程做，并滤掉隐藏窗口、菜单栏条和淡出中的窗口。
+- Wine 窗口的辅助功能树是空壳（`subrole` 是 `AXUnknown`、没有关闭按钮），点红点和 `⌘W` 都识别不到；这里改成轮询窗口「是否还存在」（不是「是否可见」）：连续三次采样（约 1.5 秒）窗口都不见了，才判定「最后一个窗口已关闭」。用存在性而不是可见性，是因为 Steam 的大屏模式、全屏到独立 Space 的窗口都不可见但确实还在，按可见性判会误杀。CrossOver 的宿主 App 常常在关窗约 1 秒后自己退出，赶在判定之前，所以宿主先消失、wine 进程还活着时也按关窗处理。
+- 窗口列表里要排除 Wine 每个进程固定的 500×500 隐藏消息窗口、菜单栏条（高 30/39）和淡出中的窗口（alpha 0）；被最小化的窗口仍存在于列表中，因此最小化不会触发退出。
+- 规则照常生效：黑白名单匹配的就是宿主 App（例如 Steam 的 Bundle ID / 名称），在「应用规则」里「添加 App」选中 `~/Applications/CrossOver/Steam/Steam.app` 即可；被列为例外的 CrossOver App 不会被自动退出。窗口里的 Windows 程序（`steam.exe`、`steamwebhelper.exe`）没有独立的 macOS 身份，只能随宿主一起被管理。
+- 退出粒度是「这个 App」：只结束环境里带有同一个 `CX_LAUNCHER_BUNDLE_NAME` 的 wine 进程，不碰同一 bottle 里的其他程序。它们全部被 launchd 收养（ppid 都是 1），没有父子关系可用，所以按 CrossOver 自己写的启动器标记分组。
+- 被最小化到 Dock 的窗口（`AXMinimized`）和 `⌘H` 隐藏的 App 都不算关窗。
+- wine 进程没有正常退出通道（`terminate()` 对宿主无效、`wineserver -k` 按 bottle 生效），实际是 SIGTERM 后超时 SIGKILL。
+
 ## 规则测试
 
 在仓库根目录运行：

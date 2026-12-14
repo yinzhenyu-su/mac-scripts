@@ -19,6 +19,7 @@ struct NeatQuitMain {
 @MainActor
 final class NeatQuitAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let monitor = CloseMonitor()
+    private let crossOver = CrossOverMonitor()
     private let store = RuleStore()
     private let updaterController = SPUStandardUpdaterController(
         startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
@@ -86,10 +87,12 @@ final class NeatQuitAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         NSApp.setActivationPolicy(.accessory)
         installEditMenu()
         monitor.updatePolicy(store.policy)
+        crossOver.updatePolicy(store.policy)
         monitor.setKeyboardEnabled(license.isEntitled && keyboardEnabled)
         store.onChange = { [weak self] policy in
             guard let self else { return }
             self.monitor.updatePolicy(policy)
+            self.crossOver.updatePolicy(policy)
             self.sizeSettingsWindow()
         }
         license.onChange = { [weak self] _ in self?.applyLicenseState() }
@@ -109,6 +112,7 @@ final class NeatQuitAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.delegate = self
         statusItem.menu = menu
         if enabled { _ = monitor.start() }
+        if enabled { crossOver.start() }
         // 触发调度器初始化，让闲置规则在启动时把起点重置为当前时刻。
         _ = scheduler
         refreshMenu()
@@ -708,9 +712,11 @@ final class NeatQuitAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         UserDefaults.standard.set(value, forKey: "enabled")
         if value {
             _ = monitor.start()
+            crossOver.start()
         } else {
             scheduler.cancelAll()
             monitor.stop()
+            crossOver.stop()
         }
         refreshMenu()
     }
@@ -1093,6 +1099,7 @@ final class NeatQuitAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     func applicationWillTerminate(_ notification: Notification) {
         stopMenuCountdown()
+        crossOver.stop()
         authorizationTimer?.invalidate()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)

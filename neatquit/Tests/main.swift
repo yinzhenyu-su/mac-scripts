@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 let exceptions: Set<AppRule> = [
@@ -1041,3 +1042,125 @@ MainActor.assumeIsolated {
     )
 }
 print("Idle schedule cases passed")
+
+// MARK: - CrossOver（Wine）应用
+
+func crossOverWindow(pid: pid_t, width: Double, height: Double, layer: Int = 0,
+                     alpha: Double = 1, onscreen: Bool = true) -> [String: Any] {
+    [
+        kCGWindowOwnerPID as String: Int(pid),
+        kCGWindowLayer as String: layer,
+        kCGWindowAlpha as String: alpha,
+        kCGWindowIsOnscreen as String: onscreen,
+        kCGWindowBounds as String: [
+            "X": NSNumber(value: 0), "Y": NSNumber(value: 0),
+            "Width": NSNumber(value: width), "Height": NSNumber(value: height),
+        ],
+    ]
+}
+
+let crossOverPID: pid_t = 4242
+let foreignPID: pid_t = 4343
+let crossOverWindows: [[String: Any]] = [
+    crossOverWindow(pid: crossOverPID, width: 1280, height: 800),
+    crossOverWindow(pid: crossOverPID, width: 700, height: 440),
+    crossOverWindow(pid: crossOverPID, width: 500, height: 500, onscreen: false),
+    crossOverWindow(pid: crossOverPID, width: 1800, height: 39),
+    crossOverWindow(pid: crossOverPID, width: 1280, height: 800, alpha: 0),
+    crossOverWindow(pid: crossOverPID, width: 120, height: 80, layer: 3),
+    crossOverWindow(pid: crossOverPID, width: 1800, height: 1169, onscreen: false),
+    crossOverWindow(pid: foreignPID, width: 1280, height: 800),
+]
+precondition(CrossOverWindowFilter.appWindowCount(in: crossOverWindows, pid: crossOverPID) == 3,
+             "CrossOver 统计存在的应用窗口，忽略隐藏消息窗、菜单栏条与淡出窗口")
+// Steam 的大屏模式窗口：不可见、挂在 layer 26，仍然算一个窗口。
+precondition(CrossOverWindowFilter.appWindowCount(
+    in: [crossOverWindow(pid: crossOverPID, width: 1800, height: 1169, layer: 26, onscreen: false),
+         crossOverWindow(pid: crossOverPID, width: 500, height: 500, onscreen: false)],
+    pid: crossOverPID
+) == 1, "全屏大屏模式窗口不可见但算一个窗口")
+precondition(CrossOverWindowFilter.appWindowCount(in: crossOverWindows, pid: foreignPID) == 1,
+             "CrossOver 不统计别的进程的窗口")
+precondition(CrossOverWindowFilter.appWindowCount(in: [], pid: crossOverPID) == 0,
+             "窗口全部关闭后计数为零")
+
+// 退出大屏模式后残留的隐藏大屏窗口：仍「存在」，但已经不可见。
+let leftoverBigPicture: [[String: Any]] = [
+    crossOverWindow(pid: crossOverPID, width: 1445, height: 858),
+    crossOverWindow(pid: crossOverPID, width: 1800, height: 1197, layer: 26, onscreen: false),
+    crossOverWindow(pid: crossOverPID, width: 500, height: 500, onscreen: false),
+]
+precondition(CrossOverWindowFilter.appWindowCount(in: leftoverBigPicture, pid: crossOverPID) == 2,
+             "残留的大屏窗口仍然算一个存在的窗口")
+precondition(CrossOverWindowFilter.visibleAppWindowCount(in: leftoverBigPicture, pid: crossOverPID) == 1,
+             "残留的大屏窗口不算可见窗口")
+precondition(CrossOverWindowFilter.visibleAppWindowCount(
+    in: [crossOverWindow(pid: crossOverPID, width: 1800, height: 1197, layer: 26, onscreen: false)],
+    pid: crossOverPID
+) == 0, "主窗口关掉后只剩残留窗口，可见窗口数为零")
+
+var closeTracker = CrossOverCloseTracker()
+precondition(!closeTracker.observe(windowCount: 0), "从未见过窗口的宿主不判定关窗")
+_ = closeTracker.observe(windowCount: 1)
+precondition(!closeTracker.observe(windowCount: 0), "第一次空采样只是待确认")
+precondition(!closeTracker.observe(windowCount: 0), "第二次空采样仍未达到阈值")
+precondition(closeTracker.observe(windowCount: 0), "连续三次空采样判定窗口关闭")
+precondition(!closeTracker.observe(windowCount: 0), "同一次关窗只上报一次")
+
+var flappingTracker = CrossOverCloseTracker()
+_ = flappingTracker.observe(windowCount: 2)
+_ = flappingTracker.observe(windowCount: 0)
+_ = flappingTracker.observe(windowCount: 1)
+precondition(!flappingTracker.observe(windowCount: 0), "窗口重新出现后重新计数")
+precondition(!flappingTracker.observe(windowCount: 0), "抖动后仍需凑满三次")
+precondition(flappingTracker.observe(windowCount: 0), "再次关闭时仍能判定")
+
+precondition(CrossOver.isHelperBundleIdentifier("com.codeweavers.CrossOverHelper.4DB4.D7B4"),
+             "CrossOver 宿主 Bundle ID 前缀")
+precondition(!CrossOver.isHelperBundleIdentifier("com.codeweavers.CrossOver"),
+             "CrossOver 主程序不是宿主")
+precondition(!CrossOver.isHelperBundleIdentifier(nil), "未知 Bundle ID 不是宿主")
+
+/// 构造与 `KERN_PROCARGS2` 相同布局的缓冲区：argc、可执行路径、对齐空字节、argv、环境变量。
+func procArgsBuffer(argc: Int32, execPath: String = "/tmp/wine", args: [String], env: [String]) -> [UInt8] {
+    var bytes = withUnsafeBytes(of: argc) { Array($0) }
+    bytes += Array(execPath.utf8) + [0]
+    bytes += [0, 0, 0]
+    for arg in args { bytes += Array(arg.utf8) + [0] }
+    // 真实缓冲区里 argv 与 env 之间会夹着对齐用的空字节。
+    bytes += [0, 0]
+    for entry in env { bytes += Array(entry.utf8) + [0] }
+    return bytes
+}
+
+let wineParsed = WineProcessTree.parse(procArgsBuffer(
+    argc: 2,
+    args: ["C:\\Program Files (x86)\\Steam\\steam.exe", "--no-browser"],
+    env: ["CX_BOTTLE=Steam", "CX_LAUNCHER_BUNDLE_NAME=Steam", "HOME=/Users/test"]
+))
+precondition(wineParsed.args == ["C:\\Program Files (x86)\\Steam\\steam.exe", "--no-browser"],
+             "解析 CrossOver 进程的 argv")
+precondition(WineProcessTree.launcherName(inEnvironment: wineParsed.env) == "Steam",
+             "从环境变量里取出启动器名")
+precondition(WineProcessTree.launcherName(inEnvironment: ["CX_BOTTLE=Steam"]) == nil,
+             "没有启动器标记的 wine 进程不参与")
+precondition(WineProcessTree.launcherName(inEnvironment: ["CX_LAUNCHER_BUNDLE_NAME="]) == nil,
+             "空启动器名不参与")
+precondition(WineProcessTree.launcherName(inEnvironment: ["CX_LAUNCHER_BUNDLE_NAME=GOG Galaxy"]) == "GOG Galaxy",
+             "启动器名带空格也能原样取出")
+precondition(WineProcessTree.parse([]).args.isEmpty, "空缓冲区不崩溃")
+
+let crossOverPolicy = RulePolicy(
+    mode: .allExceptListed,
+    rules: [AppRule(match: .bundleID, value: "com.codeweavers.CrossOverHelper.4DB4.D7B4")]
+)
+check(CloseDecision.action(
+    bundleID: "com.codeweavers.CrossOverHelper.4DB4.D7B4", applicationName: "Steam",
+    isStandardWindow: true, standardWindowCount: 1, policy: crossOverPolicy
+), .close, "CrossOver 宿主在排除名单里")
+check(CloseDecision.action(
+    bundleID: "com.codeweavers.CrossOverHelper.5C5C.1A1A", applicationName: "GOG Galaxy",
+    isStandardWindow: true, standardWindowCount: 1, policy: crossOverPolicy
+), .quit, "未列入的 CrossOver App 照常退出")
+
+print("CrossOver cases passed")

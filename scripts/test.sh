@@ -14,6 +14,8 @@ swiftc \
   neatquit/NeatQuit/ScheduledActionScheduler.swift \
   neatquit/NeatQuit/ScheduledDisk.swift \
   neatquit/NeatQuit/DiskAccess.swift \
+  neatquit/NeatQuit/CrossOverMonitor.swift \
+  neatquit/NeatQuit/WineProcessTree.swift \
   neatquit/Tests/main.swift \
   -o neatquit/build/Tests/neatquit-rules-test
 
